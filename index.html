@@ -563,6 +563,7 @@ const API = {
   tx: "/api/budget/transactions",
   categories: "/api/budget/categories",
   adjustNext: "/api/budget/adjust-next",
+  txEdit: "/api/budget/transactions/edit",
   periodType: "/api/budget/period-type",
   reset: "/api/budget/reset",
   fixedExpenses: "/api/budget/fixed-expenses",
@@ -1568,6 +1569,84 @@ function openHistory(mode = "current"){
   loadAndRenderHistory().catch((e) => setStatus(historyStatus, e?.message || String(e), "error"));
 }
 
+/* --- History: edit / delete a transaction --- */
+let TX_EDITING = null;
+
+async function postTxEdit(payload){
+  const token = await idbGet(KEY_TOKEN);
+  if (!token) { showAuth("Missing token. Please re-enter.", true); return null; }
+  const resp = await fetchWithTimeout(join(API.txEdit), { method:"POST", headers: authHeaders(token), body: JSON.stringify(payload) });
+  if (!resp.ok){
+    if (resp.status === 401 || resp.status === 403) { await idbDel(KEY_TOKEN); closeHistory(); showAuth("Token invalid/expired. Please re-enter.", true); return null; }
+    let msg = ""; try { msg = (await resp.json())?.error || ""; } catch {}
+    throw new Error(msg || `Request failed (${resp.status})`);
+  }
+  return await resp.json().catch(() => ({}));
+}
+
+async function afterTxChange(state){
+  CURRENT_STATE = state || CURRENT_STATE;
+  await renderDashboard(CURRENT_STATE);
+  await loadAndRenderHistory();
+}
+
+function openTxEdit(it){
+  TX_EDITING = it;
+  const sel = $("txEditCat");
+  sel.innerHTML = "";
+  for (const c of normalizeCategories(CURRENT_STATE)) {
+    const o = document.createElement("option");
+    o.value = String(c.category_id); o.textContent = c.name;
+    sel.appendChild(o);
+  }
+  sel.value = String(it.category_id);
+  $("txEditAmt").value = (it.amount_cents / 100).toFixed(2);
+  $("txEditCredit").checked = !!it.is_credit;
+  $("txEditNote").value = it.note || "";
+  setStatus($("txEditStatus"), "");
+  show($("txEditOverlay"));
+  $("txEditOverlay").setAttribute("aria-hidden", "false");
+}
+
+function closeTxEdit(){
+  hide($("txEditOverlay"));
+  $("txEditOverlay").setAttribute("aria-hidden", "true");
+  TX_EDITING = null;
+}
+
+async function saveTxEdit(){
+  const it = TX_EDITING; if (!it) return;
+  const cents = dollarsToCentsFromInput($("txEditAmt").value);
+  if (!cents) return setStatus($("txEditStatus"), "Enter an amount greater than $0.", "error");
+  const btn = $("txEditSaveBtn"); btn.disabled = true;
+  setStatus($("txEditStatus"), "Saving…");
+  try {
+    const st = await postTxEdit({ id: it.id, action: "edit", category_id: Number($("txEditCat").value),
+      amount_cents: cents, is_credit: $("txEditCredit").checked, note: $("txEditNote").value });
+    if (!st) return;
+    closeTxEdit();
+    await afterTxChange(st);
+  } catch (e) { setStatus($("txEditStatus"), e?.message || String(e), "error"); }
+  finally { btn.disabled = false; }
+}
+
+async function deleteTx(it){
+  const amt = (it.is_credit ? "-" : "") + fmtCents(it.amount_cents);
+  const ok = await showConfirm("Delete this transaction?",
+    `${labelForCategoryId(it.category_id)} · ${amt}${it.note ? " · " + it.note : ""}\n\nThis removes it from your history and restores the category's budget. This can't be undone.`, "Delete");
+  if (!ok) return;
+  try {
+    const st = await postTxEdit({ id: it.id, action: "delete" });
+    if (st) await afterTxChange(st);
+  } catch (e) { setStatus(historyStatus, e?.message || String(e), "error"); }
+}
+
+document.addEventListener("click", (e) => {
+  const id = e.target?.id;
+  if (id === "txEditSaveBtn") saveTxEdit();
+  else if (id === "txEditCancelBtn") closeTxEdit();
+});
+
 function closeHistory(){
   hide(historyOverlay);
   historyOverlay.setAttribute("aria-hidden","true");
@@ -1761,6 +1840,22 @@ function renderHistoryTable(items){
         '<span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;background:' + typeBg + ';color:' + typeColor + ';">' + escapeHtml(type) + '</span>' +
         (note ? '<span style="font-size:13px;color:var(--text);word-break:break-word;flex:1;">' + escapeHtml(note) + '</span>' : '') +
       '</div>';
+
+    const isTransfer = /^Transfer (to|from) /.test(note);
+    if (HISTORY_MODE === "current" && !isTransfer) {
+      const acts = document.createElement("div");
+      acts.style.cssText = "display:flex;gap:8px;margin-top:8px;";
+      const eb = document.createElement("button");
+      eb.type = "button"; eb.className = "secondary"; eb.textContent = "Edit";
+      eb.style.cssText = "flex:1;padding:8px;font-size:13px;";
+      eb.addEventListener("click", (e) => { e.stopPropagation(); openTxEdit(it); });
+      const db = document.createElement("button");
+      db.type = "button"; db.className = "danger"; db.textContent = "Delete";
+      db.style.cssText = "flex:1;padding:8px;font-size:13px;";
+      db.addEventListener("click", (e) => { e.stopPropagation(); deleteTx(it); });
+      acts.appendChild(eb); acts.appendChild(db);
+      tdExpand.appendChild(acts);
+    }
 
     trExpand.appendChild(tdExpand);
     historyBody.appendChild(trExpand);
@@ -2287,6 +2382,10 @@ async function renderFixedExpensesMainCard(){
     hdr.className = "small";
     hdr.style.cssText = "font-weight:700;color:var(--text);margin-bottom:4px;";
     hdr.textContent = "Due this period";
+    const dueTotal = document.createElement("span");
+    dueTotal.style.fontWeight = "400";
+    dueTotal.textContent = " - " + fmtCents(duePeriod.reduce((a, fx) => a + (Number(fx.amount_cents) || 0), 0));
+    hdr.appendChild(dueTotal);
     list.appendChild(hdr);
     duePeriod.forEach(fx => list.appendChild(makeRow(fx, true, false)));
   }
@@ -4025,6 +4124,29 @@ bootstrap();
   </div>
 </div>
 
+<!-- EDIT TRANSACTION MODAL -->
+<div id="txEditOverlay" class="modalOverlay hidden" aria-hidden="true" style="z-index:190;">
+  <div class="modal" role="dialog" aria-modal="true" style="max-width:400px;">
+    <div class="modalHeader"><h1 style="margin:0;">Edit Transaction</h1></div>
+    <div class="divider"></div>
+    <label>Category</label>
+    <select id="txEditCat"></select>
+    <label>Amount ($)</label>
+    <input id="txEditAmt" inputmode="decimal" />
+    <label style="display:flex;align-items:center;gap:8px;margin-top:10px;">
+      <input id="txEditCredit" type="checkbox" style="width:18px;height:18px;padding:0;flex:none;" />
+      <span>This is a credit (refund)</span>
+    </label>
+    <label>Note</label>
+    <input id="txEditNote" maxlength="240" />
+    <div class="row" style="margin-top:14px;">
+      <button id="txEditSaveBtn" type="button">Save</button>
+      <button id="txEditCancelBtn" class="secondary" type="button">Cancel</button>
+    </div>
+    <div id="txEditStatus" class="status"></div>
+  </div>
+</div>
+
 <!-- CUSTOM CONFIRM MODAL (Reset Budget) -->
 <div id="confirmOverlay" class="modalOverlay hidden" aria-hidden="true" style="z-index:200;">
   <div class="modal" role="dialog" aria-modal="true" style="max-width:400px;">
@@ -4092,6 +4214,7 @@ const HELP_CONTENT = {
   <li><strong>Prior Period</strong> — transactions from the previous budget period. Only the two most recent periods are stored.</li>
   <li><strong>Export (2 periods)</strong> — downloads all available transactions (current and prior period) as an Excel .xlsx file, named with today's date.</li>
 </ul>
+<p><strong>Edit or delete</strong> — in the Current Period view, tap a transaction to expand it, then tap <strong>Edit</strong> to change its category, amount, credit status or note, or <strong>Delete</strong> to remove it (you will be asked to confirm). Your budget amounts update automatically. Transfers and prior-period transactions can't be changed.</p>
 <p>Tap any column header to sort by that field. Tap the same header again to reverse the sort direction. The active sort column is highlighted with an arrow.</p>
 <p>Tap any transaction row to expand it and see who entered it, the transaction type, and the full note.</p>
 <p>Expenses appear in red, credits in green. Transfers show as a matched pair — a credit out of one category and an expense into another.</p>`
