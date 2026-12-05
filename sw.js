@@ -1,5 +1,5 @@
 /* Service Worker for Purrfect Budget PWA */
-const CACHE_NAME = 'purrfect-budget-v63';
+const CACHE_NAME = 'purrfect-budget-v64';
 const OFFLINE_URL = 'index.html';
 
 // Files to cache for offline use
