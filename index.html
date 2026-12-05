@@ -1716,13 +1716,14 @@ async function calcProjection(){
     const unpaid = await getUnpaidFixedDuThisPeriod(st);
     const fixedLeft = unpaid.reduce((a, fx) => a + (Number(fx.amount_cents) || 0), 0);
     const curIn = received ? 0 : income;
-    rows.push({ p: periods[0], net: curIn - varLeft - fixedLeft, inc: curIn, v: varLeft, f: fixedLeft, cur: true });
+    rows.push({ p: periods[0], net: curIn - varLeft - fixedLeft, inc: curIn, v: varLeft, f: fixedLeft, cur: true, items: unpaid });
 
     for (let i = 1; i < periods.length; i++){
       const p = periods[i];
-      const f = fixed.filter(fx => isDueInPeriod(fx.due_day, p.start, p.end, fx.active_months))
-                     .reduce((a, fx) => a + (Number(fx.amount_cents) || 0), 0);
-      rows.push({ p, net: income - variablePerPeriod - f, inc: income, v: variablePerPeriod, f, cur: false });
+      const items = fixed.filter(fx => isDueInPeriod(fx.due_day, p.start, p.end, fx.active_months))
+                         .sort((a, b) => a.due_day - b.due_day);
+      const f = items.reduce((a, fx) => a + (Number(fx.amount_cents) || 0), 0);
+      rows.push({ p, net: income - variablePerPeriod - f, inc: income, v: variablePerPeriod, f, cur: false, items });
     }
 
     const body = $("projBody"); body.innerHTML = "";
@@ -1737,9 +1738,8 @@ async function calcProjection(){
       const td1 = document.createElement("td");
       td1.style.padding = "6px 4px";
       td1.innerHTML = `<div style="font-weight:600;">${escapeHtml(label)}${r.cur ? " (current)" : ""}</div>` +
-        `<div class="small" style="color:var(--muted);">${r.cur
-          ? `Income ${projAbs(r.inc)} − variable ${projAbs(r.v)} − fixed ${projAbs(r.f)}`
-          : `Variable ${projAbs(r.v)} · Fixed ${projAbs(r.f)}`}</div>`;
+        `<div class="small" style="color:var(--muted);">Variable Budget - ${projAbs(r.v)}</div>` +
+        `<div class="small" style="color:var(--muted);">Fixed Budget - ${projAbs(r.f)}</div>`;
       const td2 = document.createElement("td");
       td2.style.cssText = "text-align:right;font-weight:700;white-space:nowrap;color:" + (r.net < 0 ? "var(--danger)" : "var(--ok)");
       td2.textContent = projMoney(r.net);
@@ -1748,6 +1748,37 @@ async function calcProjection(){
       td3.textContent = projMoney(r.total);
       tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3);
       body.appendChild(tr);
+
+      // Tap a period to list its fixed expenses; tap again to collapse
+      const trX = document.createElement("tr");
+      trX.style.display = "none";
+      const tdX = document.createElement("td");
+      tdX.colSpan = 3;
+      tdX.style.cssText = "padding:4px 8px 10px;background:rgba(255,255,255,0.3);font-size:13px;";
+      if (r.items.length) {
+        for (const fx of r.items) {
+          const line = document.createElement("div");
+          line.style.cssText = "display:flex;justify-content:space-between;gap:8px;padding:2px 0;";
+          const l = document.createElement("span");
+          l.textContent = `${fx.name} · due ${dayOrdinal(fx.due_day)}`;
+          const a = document.createElement("span");
+          a.style.whiteSpace = "nowrap";
+          a.textContent = projAbs(fx.amount_cents);
+          line.appendChild(l); line.appendChild(a);
+          tdX.appendChild(line);
+        }
+      } else {
+        tdX.style.color = "var(--muted)";
+        tdX.textContent = "No fixed expenses for this period.";
+      }
+      trX.appendChild(tdX);
+      body.appendChild(trX);
+      tr.style.cursor = "pointer";
+      tr.addEventListener("click", () => {
+        const open = trX.style.display !== "none";
+        trX.style.display = open ? "none" : "table-row";
+        tr.style.background = open ? "" : "rgba(255,255,255,0.25)";
+      });
     }
     const lowLabel = `${fmtYmdToMdySlash(low.p.start)} → ${fmtYmdToMdySlash(addDaysYmdStr(low.p.end, -1))}`;
     $("projSummary").textContent = low.total < 0
