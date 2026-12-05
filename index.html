@@ -4277,7 +4277,7 @@ bootstrap();
 
 <!-- BANK PROJECTION MODAL -->
 <div id="projOverlay" class="modalOverlay hidden" aria-hidden="true" style="z-index:180;padding:6px;">
-  <div class="modal">
+  <div class="modal" style="display:flex;flex-direction:column;overflow:hidden;">
     <div class="modalHeader">
       <h1 style="margin:0;">Income Projection</h1>
       <div style="display:flex;gap:8px;align-items:center;">
@@ -4299,9 +4299,15 @@ bootstrap();
     </div>
     <div id="projStatus" class="status"></div>
     <div id="projSummary" style="font-weight:700;margin:8px 0;"></div>
-    <div style="overflow-x:auto;max-height:calc(100vh - 420px);overflow-y:auto;">
-      <table style="width:100%;border-collapse:collapse;">
-        <thead><tr><th style="text-align:left;position:sticky;top:0;z-index:2;background:var(--bg1);box-shadow:0 1px 0 var(--border);">Period</th><th style="text-align:right;position:sticky;top:0;z-index:2;background:var(--bg1);box-shadow:0 1px 0 var(--border);">Surplus / Deficit</th><th style="text-align:right;position:sticky;top:0;z-index:2;background:var(--bg1);box-shadow:0 1px 0 var(--border);">Running Total</th></tr></thead>
+    <div style="overflow:hidden;scrollbar-gutter:stable;flex:none;">
+      <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
+        <colgroup><col style="width:46%"><col style="width:27%"><col style="width:27%"></colgroup>
+        <thead><tr style="border-bottom:1px solid var(--border);"><th style="text-align:left;padding:6px 4px;">Period</th><th style="text-align:right;padding:6px 4px;">Surplus / Deficit</th><th style="text-align:right;padding:6px 4px;">Running Total</th></tr></thead>
+      </table>
+    </div>
+    <div id="projScroll" style="flex:1 1 auto;min-height:140px;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;">
+      <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
+        <colgroup><col style="width:46%"><col style="width:27%"><col style="width:27%"></colgroup>
         <tbody id="projBody"></tbody>
       </table>
     </div>
@@ -4392,7 +4398,7 @@ const HELP_CONTENT = {
   },
   "projection": {
     title: "Income Projection",
-    body: `<p>The <strong>Income Projection</strong> estimates how much money you will have in the bank at the end of the current budget period and each period over the next 6 months.</p>
+    body: `<p>The <strong>Income Projection</strong> estimates how much money you will have in the bank at the end of the current budget period and each period over the next year.</p>
 <ul style="padding-left:18px;margin:8px 0;line-height:1.8;">
   <li>Enter what is in the bank <strong>right now</strong> and your income <strong>per budget period</strong> (one paycheck per period). If this period's paycheck is already in the bank, check the box so it isn't counted again.</li>
   <li><strong>Current period:</strong> subtracts the unspent variable budget (categories that are already overspent are not counted) and the fixed expenses not yet checked off, including carried-over bills.</li>
