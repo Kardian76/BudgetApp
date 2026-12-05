@@ -259,6 +259,7 @@ td.center, th.center{text-align:center}
           <span id="keepInBankAmt" style="font-weight:800;font-size:16px;color:#3a5bc7;">—</span>
         </div>
         <div id="keepInBankBreakdown" class="small" style="margin-top:4px;color:var(--muted);padding:0 2px;text-align:center;"></div>
+        <button id="projOpenBtn" class="secondary" type="button" style="width:100%;margin-top:8px;font-size:13px;padding:8px;">📈 Bank Projection</button>
       </div>
 
       <div class="card subcard">
@@ -563,6 +564,7 @@ const API = {
   tx: "/api/budget/transactions",
   categories: "/api/budget/categories",
   adjustNext: "/api/budget/adjust-next",
+  projPeriods: "/api/budget/projection-periods",
   txEdit: "/api/budget/transactions/edit",
   periodType: "/api/budget/period-type",
   reset: "/api/budget/reset",
@@ -1645,6 +1647,119 @@ document.addEventListener("click", (e) => {
   const id = e.target?.id;
   if (id === "txEditSaveBtn") saveTxEdit();
   else if (id === "txEditCancelBtn") closeTxEdit();
+});
+
+/* --- Bank Projection (point-in-time; the bank amount is never stored) --- */
+const KEY_PROJ_INCOME = "projIncomeCents";
+
+function parseMoneyInput(v, allowNegative){
+  const raw = String(v || "").trim().replace(/[$,\s]/g, "");
+  if (!/^-?\d*\.?\d*$/.test(raw) || raw === "" || raw === "-" || raw === ".") return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || (!allowNegative && n < 0)) return null;
+  return Math.round(n * 100);
+}
+
+function projMoney(c){ return (c < 0 ? "-" : "") + fmtCents(Math.abs(c)); }
+
+async function openProjection(){
+  $("projBody").innerHTML = "";
+  $("projSummary").textContent = "";
+  setStatus($("projStatus"), "");
+  try {
+    const saved = await idbGet(KEY_PROJ_INCOME);
+    if (Number.isFinite(Number(saved)) && saved > 0 && !$("projIncome").value) $("projIncome").value = (saved / 100).toFixed(2);
+  } catch {}
+  show($("projOverlay"));
+  $("projOverlay").setAttribute("aria-hidden", "false");
+}
+
+function closeProjection(){
+  hide($("projOverlay"));
+  $("projOverlay").setAttribute("aria-hidden", "true");
+}
+
+async function calcProjection(){
+  const bank = parseMoneyInput($("projBank").value, true);
+  const income = parseMoneyInput($("projIncome").value, false);
+  if (bank === null) return setStatus($("projStatus"), "Enter the amount in the bank (for example 1250.00).", "error");
+  if (income === null) return setStatus($("projStatus"), "Enter your income per budget period (use 0 if none).", "error");
+  const received = $("projReceived").checked;
+  const st = CURRENT_STATE;
+  if (!st?.initialized) return setStatus($("projStatus"), "No budget loaded yet.", "error");
+  const token = await idbGet(KEY_TOKEN);
+  if (!token) { closeProjection(); return showAuth("Missing token. Please re-enter.", true); }
+
+  setStatus($("projStatus"), "Calculating…");
+  try {
+    try { await idbSet(KEY_PROJ_INCOME, income); } catch {}
+    const resp = await fetchWithTimeout(join(API.projPeriods), { method:"GET", headers: authHeaders(token) });
+    if (!resp.ok){
+      if (resp.status === 401 || resp.status === 403) { await idbDel(KEY_TOKEN); closeProjection(); return showAuth("Token invalid/expired. Please re-enter.", true); }
+      if (resp.status === 404) throw new Error("Your server needs to be updated first.");
+      throw new Error(`Request failed (${resp.status})`);
+    }
+    const periods = (await resp.json().catch(() => ({}))).periods || [];
+    if (!periods.length) throw new Error("No periods returned.");
+
+    const fixed = await loadFixedExpenses();
+    const variablePerPeriod = (st.next_budget_settings?.items || []).reduce((a, i) => a + (Number(i.budget_cents) || 0), 0);
+    const rows = [];
+    let running = bank;
+
+    // Current period: only what is still to come. Overspent categories are not counted.
+    const cats = normalizeCategories(st);
+    const varLeft = cats.reduce((a, c) => a + Math.max(0, c.remaining_cents), 0);
+    const unpaid = await getUnpaidFixedDuThisPeriod(st);
+    const fixedLeft = unpaid.reduce((a, fx) => a + (Number(fx.amount_cents) || 0), 0);
+    const curIn = received ? 0 : income;
+    rows.push({ p: periods[0], net: curIn - varLeft - fixedLeft, inc: curIn, v: varLeft, f: fixedLeft, cur: true });
+
+    for (let i = 1; i < periods.length; i++){
+      const p = periods[i];
+      const f = fixed.filter(fx => isDueInPeriod(fx.due_day, p.start, p.end, fx.active_months))
+                     .reduce((a, fx) => a + (Number(fx.amount_cents) || 0), 0);
+      rows.push({ p, net: income - variablePerPeriod - f, inc: income, v: variablePerPeriod, f, cur: false });
+    }
+
+    const body = $("projBody"); body.innerHTML = "";
+    let low = null;
+    for (const r of rows){
+      running += r.net; r.total = running;
+      if (!low || r.total < low.total) low = r;
+      const tr = document.createElement("tr");
+      tr.style.borderTop = "1px solid var(--border)";
+      const endShown = addDaysYmdStr(r.p.end, -1);
+      const label = `${fmtYmdToMdySlash(r.p.start)} → ${fmtYmdToMdySlash(endShown)}`;
+      const td1 = document.createElement("td");
+      td1.style.padding = "6px 4px";
+      td1.innerHTML = `<div style="font-weight:600;">${escapeHtml(label)}${r.cur ? " (current)" : ""}</div>` +
+        `<div class="small" style="color:var(--muted);">Income ${fmtCents(r.inc)} − variable ${fmtCents(r.v)} − fixed ${fmtCents(r.f)}</div>`;
+      const td2 = document.createElement("td");
+      td2.style.cssText = "text-align:right;font-weight:700;white-space:nowrap;color:" + (r.net < 0 ? "var(--danger)" : "var(--ok)");
+      td2.textContent = projMoney(r.net);
+      const td3 = document.createElement("td");
+      td3.style.cssText = "text-align:right;font-weight:700;white-space:nowrap;color:" + (r.total < 0 ? "var(--danger)" : "var(--text)");
+      td3.textContent = projMoney(r.total);
+      tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3);
+      body.appendChild(tr);
+    }
+    const lowLabel = `${fmtYmdToMdySlash(low.p.start)} → ${fmtYmdToMdySlash(addDaysYmdStr(low.p.end, -1))}`;
+    $("projSummary").textContent = low.total < 0
+      ? `⚠ Projected shortfall: lowest balance ${projMoney(low.total)} in the period ${lowLabel}.`
+      : `Lowest projected balance: ${projMoney(low.total)} (period ${lowLabel}).`;
+    $("projSummary").style.color = low.total < 0 ? "var(--danger)" : "var(--text)";
+    setStatus($("projStatus"), "");
+  } catch (e) {
+    setStatus($("projStatus"), e?.message || String(e), "error");
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const id = e.target?.id;
+  if (id === "projOpenBtn") openProjection();
+  else if (id === "projCloseBtn") closeProjection();
+  else if (id === "projCalcBtn") calcProjection();
 });
 
 function closeHistory(){
@@ -4124,6 +4239,39 @@ bootstrap();
   </div>
 </div>
 
+<!-- BANK PROJECTION MODAL -->
+<div id="projOverlay" class="modalOverlay hidden" aria-hidden="true" style="z-index:180;padding:6px;">
+  <div class="modal">
+    <div class="modalHeader">
+      <h1 style="margin:0;">Bank Projection</h1>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button type="button" class="helpBtn" onclick="showHelp('projection')" aria-label="Help">?</button>
+        <button id="projCloseBtn" class="secondary" type="button">Close</button>
+      </div>
+    </div>
+    <div class="divider"></div>
+    <label>Amount in the bank right now ($)</label>
+    <input id="projBank" inputmode="decimal" placeholder="0.00" />
+    <label>Income per budget period ($)</label>
+    <input id="projIncome" inputmode="decimal" placeholder="0.00" />
+    <label style="display:flex;align-items:center;gap:8px;margin-top:10px;">
+      <input id="projReceived" type="checkbox" style="width:18px;height:18px;padding:0;flex:none;" />
+      <span>This period's income is already in the bank</span>
+    </label>
+    <div class="row" style="margin-top:12px;">
+      <button id="projCalcBtn" type="button">Calculate</button>
+    </div>
+    <div id="projStatus" class="status"></div>
+    <div id="projSummary" style="font-weight:700;margin:8px 0;"></div>
+    <div style="overflow-x:auto;max-height:calc(100vh - 420px);overflow-y:auto;">
+      <table style="width:100%;border-collapse:collapse;">
+        <thead><tr><th style="text-align:left;">Period</th><th style="text-align:right;">Surplus / Deficit</th><th style="text-align:right;">Running total</th></tr></thead>
+        <tbody id="projBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
 <!-- EDIT TRANSACTION MODAL -->
 <div id="txEditOverlay" class="modalOverlay hidden" aria-hidden="true" style="z-index:190;">
   <div class="modal" role="dialog" aria-modal="true" style="max-width:400px;">
@@ -4205,6 +4353,17 @@ const HELP_CONTENT = {
   <li><strong>Sort</strong> — in Edit/Remove Expenses, use the Due Date, Name, or Amount buttons to sort your bills by day of the month, alphabetically, or by amount (largest first).</li>
   <li><strong>Non-monthly bills</strong> — use the month checkboxes (Jan–Dec) to select only the months the bill is due. Tap <em>All</em> for monthly, or pick individual months for quarterly, semi-annual, or annual bills.</li>
 </ul>`
+  },
+  "projection": {
+    title: "Bank Projection",
+    body: `<p>The <strong>Bank Projection</strong> estimates how much money you will have in the bank at the end of the current budget period and each of the next ~3 months of periods.</p>
+<ul style="padding-left:18px;margin:8px 0;line-height:1.8;">
+  <li>Enter what is in the bank <strong>right now</strong> and your income <strong>per budget period</strong> (one paycheck per period). If this period's paycheck is already in the bank, check the box so it isn't counted again.</li>
+  <li><strong>Current period:</strong> subtracts the unspent variable budget (categories that are already overspent are not counted) and the fixed expenses not yet checked off, including carried-over bills.</li>
+  <li><strong>Future periods:</strong> add one paycheck, then subtract the full variable budget (assuming it is all spent, with no surprises) and every fixed expense due in that period.</li>
+  <li><strong>Surplus / Deficit</strong> is that period's result; <strong>Running total</strong> is your projected bank balance after it.</li>
+</ul>
+<p>It uses your current budget period type, including a scheduled change. The bank amount is a snapshot and is not saved: enter it again whenever you want a fresh projection. Only your income amount is remembered on this device.</p>`
   },
   "history": {
     title: "Transaction History",
