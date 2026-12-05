@@ -1662,7 +1662,8 @@ function parseMoneyInput(v, allowNegative){
   return Math.round(n * 100);
 }
 
-function projMoney(c){ return (c < 0 ? "-" : "") + fmtCents(Math.abs(c)); }
+function projAbs(c){ return "$" + (Math.abs(Number(c)) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function projMoney(c){ return (c < 0 ? "-" : "") + projAbs(c); }
 
 async function openProjection(){
   $("projBody").innerHTML = "";
@@ -1736,7 +1737,9 @@ async function calcProjection(){
       const td1 = document.createElement("td");
       td1.style.padding = "6px 4px";
       td1.innerHTML = `<div style="font-weight:600;">${escapeHtml(label)}${r.cur ? " (current)" : ""}</div>` +
-        `<div class="small" style="color:var(--muted);">Income ${fmtCents(r.inc)} − variable ${fmtCents(r.v)} − fixed ${fmtCents(r.f)}</div>`;
+        `<div class="small" style="color:var(--muted);">${r.cur
+          ? `Income ${projAbs(r.inc)} − variable ${projAbs(r.v)} − fixed ${projAbs(r.f)}`
+          : `Variable ${projAbs(r.v)} · Fixed ${projAbs(r.f)}`}</div>`;
       const td2 = document.createElement("td");
       td2.style.cssText = "text-align:right;font-weight:700;white-space:nowrap;color:" + (r.net < 0 ? "var(--danger)" : "var(--ok)");
       td2.textContent = projMoney(r.net);
