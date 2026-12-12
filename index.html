@@ -629,6 +629,22 @@ const wizStep2 = $("wizStep2");
 const wizPeriodType = $("wizPeriodType");
 const wizStartDate = $("wizStartDate");
 const wizBudgetStart = $("wizBudgetStart");
+
+/* Date fields (MM-DD-YYYY): add the dashes automatically while the user types digits */
+function attachDateMask(el){
+  if (!el) return;
+  el.setAttribute("maxlength", "10");
+  el.addEventListener("input", (e) => {
+    const deleting = String(e.inputType || "").startsWith("delete");
+    const digits = el.value.replace(/\D/g, "").slice(0, 8);
+    let out = digits.slice(0, 2);
+    if (digits.length > 2) out += "-" + digits.slice(2, 4);
+    if (digits.length > 4) out += "-" + digits.slice(4, 8);
+    if (!deleting && (digits.length === 2 || digits.length === 4)) out += "-";
+    if (out !== el.value) el.value = out;
+  });
+}
+attachDateMask($("wizStartDate"));
 function updateWizWeekly(){
   $("wizWeeklyNote").classList.toggle("hidden", wizPeriodType.value !== "weekly");
 }
@@ -3303,6 +3319,7 @@ async function cancelPeriodChange(){
 }
 
 settingsOpenPeriodBtn.addEventListener("click", openPeriodPanel);
+attachDateMask(periodStartInput);
 periodNewType.addEventListener("change", updatePeriodStartField);
 periodWhenEnd.addEventListener("change", updatePeriodNowWarning);
 periodWhenNow.addEventListener("change", updatePeriodNowWarning);
@@ -3515,6 +3532,7 @@ async function cancelTimingChange(){
 }
 
 settingsOpenTimingBtn.addEventListener("click", openTimingPanel);
+attachDateMask(timingInput);   // registered first so the preview sees the formatted date
 timingInput.addEventListener("input", updateTimingPreview);
 timingSaveBtn.addEventListener("click", saveTimingChange);
 timingCancelPendingBtn.addEventListener("click", cancelTimingChange);
